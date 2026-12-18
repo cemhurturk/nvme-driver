@@ -5,6 +5,7 @@
 #include "nvme/controller_state.hpp"
 #include "nvme/io/read.hpp"
 #include "nvme/io/write.hpp"
+#include "nvme/prp.hpp"
 #include "nvme/spec.hpp"
 #include "os/mmio.hpp"
 #include "vfio/container.hpp"
@@ -32,25 +33,6 @@ constexpr int NVME_GROUP_ID = 6;
 constexpr std::uint32_t demo_nsid = 1;
 constexpr std::uint16_t demo_blocks = 4;
 constexpr std::string_view message = "hello nvme";
-
-std::optional<std::size_t> demo_transfer_size(const nvme::ControllerState& state, std::size_t page_size) {
-    const auto& namespaces = state.namespaces();
-    const auto ns = std::ranges::find(namespaces, demo_nsid, &nvme::NamespaceInfo::nsid);
-    if (ns == namespaces.end()) {
-        std::println("[ERROR]: Could not identify namespace {}", demo_nsid);
-        return std::nullopt;
-    }
-    if (ns->size < demo_blocks || ns->metadata_size != 0 || ns->lba_size_bytes < 512) {
-        std::println("[ERROR]: Unsupported namespace size, metadata or LBA format for demo I/O");
-        return std::nullopt;
-    }
-    // Read and Write currently supply only PRP1, with a page-aligned buffer.
-    if (ns->lba_size_bytes > page_size / demo_blocks) {
-        std::println("[ERROR]: {} LBAs of {} bytes exceed one NVMe page", demo_blocks, ns->lba_size_bytes);
-        return std::nullopt;
-    }
-    return std::size_t{demo_blocks} * ns->lba_size_bytes;
-}
 
 std::optional<nvme::ControllerState> execute_identify_controller_command(nvme::Controller& controller) {
     auto identify_result = nvme::admin::identify_controller(controller);
@@ -173,8 +155,9 @@ int main() {
 
         execute_identify_namespace_commands(controller, *state);
         const auto page_size = controller.configuration().nvme_page_size;
-        const auto bytes = demo_transfer_size(*state, page_size);
+        const auto bytes = nvme::transfer_bytes(*state, demo_nsid, demo_blocks, page_size);
         if (!bytes) {
+            std::println("[ERROR]: {}", bytes.error().reason);
             return EXIT_FAILURE;
         }
         controller.set_state(std::move(*state));

@@ -68,6 +68,7 @@ concept TransferCommand = requires(const C c, std::uint16_t cid, wire::DataPoint
 template<typename C>
 concept BlockCommand = TransferCommand<C> && requires(const C c) {
     { c.nsid() } -> std::same_as<std::uint32_t>;
+    { c.starting_lba() } -> std::same_as<std::uint64_t>;
     { c.block_count() } -> std::same_as<std::uint32_t>;
 };
 

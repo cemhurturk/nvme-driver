@@ -154,7 +154,9 @@ public:
         if (!state_) {
             return std::unexpected{Error{"Identify the namespace before submitting I/O", Error::Severity::ERROR}};
         }
-        const auto bytes = transfer_bytes(*state_, command.nsid(), command.block_count(), configuration_.nvme_page_size);
+        const auto bytes = transfer_bytes(
+            *state_, command.nsid(), command.starting_lba(), command.block_count(), configuration_.nvme_page_size
+        );
         if (!bytes) {
             return std::unexpected{bytes.error()};
         }

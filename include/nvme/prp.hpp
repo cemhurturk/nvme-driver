@@ -26,13 +26,19 @@ inline Result<wire::DataPointer> make_prps(dma::DmaView data, std::size_t bytes,
 }
 
 inline Result<std::size_t> transfer_bytes(
-    const ControllerState& state, std::uint32_t nsid, std::uint32_t blocks, std::size_t page_size
+    const ControllerState& state,
+    std::uint32_t nsid,
+    std::uint64_t slba,
+    std::uint32_t blocks,
+    std::size_t page_size
 ) {
     const auto& namespaces = state.namespaces();
     const auto ns = std::ranges::find(namespaces, nsid, &NamespaceInfo::nsid);
-    if (ns == namespaces.end() || blocks == 0 || ns->size < blocks ||
-        ns->metadata_size != 0 || ns->lba_size_bytes < 512) {
+    if (ns == namespaces.end() || ns->metadata_size != 0 || ns->lba_size_bytes < 512) {
         return std::unexpected{Error{"Unsupported namespace or LBA format for I/O", Error::Severity::ERROR}};
+    }
+    if (blocks == 0 || slba >= ns->size || blocks > ns->size - slba) {
+        return std::unexpected{Error{"LBA range outside namespace", Error::Severity::ERROR}};
     }
     if (ns->lba_size_bytes > (2 * page_size) / blocks) {
         return std::unexpected{Error{"Transfer requires a PRP list", Error::Severity::ERROR}};

@@ -36,6 +36,10 @@ public:
         return _nsid;
     }
 
+    std::uint64_t starting_lba() const {
+        return _starting_lba;
+    }
+
     std::uint32_t block_count() const {
         return std::uint32_t{_nr_blocks_to_write} + 1;
     }

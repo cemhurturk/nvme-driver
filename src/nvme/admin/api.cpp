@@ -91,17 +91,6 @@ set_number_of_queues(Controller& controller, std::uint16_t nsq, std::uint16_t nc
 }
 
 Result<QueueId> create_io_queue_pair(Controller& controller, std::uint16_t qsize) {
-    if (qsize > controller.max_io_queue_entries()) {
-        return std::unexpected{Error{
-            .reason = std::format(
-                "Queue size {} exceeds CAP.MQES limit of {} entries",
-                qsize,
-                controller.max_io_queue_entries()
-            ),
-            .severity = Error::Severity::ERROR
-        }};
-    }
-
     auto qid = controller.add_io_queue_pair(qsize);
     if (!qid) {
         return std::unexpected{qid.error()};

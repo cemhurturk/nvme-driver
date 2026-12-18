@@ -25,14 +25,33 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace {
 
 const std::string NVME_PCI_ADDR{"0000:01:00.0"};
 constexpr int NVME_GROUP_ID = 6;
 constexpr std::uint32_t demo_nsid = 1;
+constexpr std::uint64_t demo_slba = 0;
 constexpr std::uint16_t demo_blocks = 4;
 constexpr std::string_view message = "hello nvme";
+
+bool verify_read_back(std::span<const std::byte> expected, std::span<const std::byte> actual) {
+    if (expected.size() != actual.size()) {
+        std::println("[ERROR]: Expected {} bytes, read {}", expected.size(), actual.size());
+        return false;
+    }
+    const auto [want, got] = std::ranges::mismatch(expected, actual);
+    if (want != expected.end()) {
+        std::println(
+            "[ERROR]: Read-back mismatch at byte {} (expected {:#04x}, got {:#04x})",
+            want - expected.begin(), std::to_integer<unsigned>(*want), std::to_integer<unsigned>(*got)
+        );
+        return false;
+    }
+    std::println("[INFO]: Verified all {} bytes", actual.size());
+    return true;
+}
 
 std::optional<nvme::ControllerState> execute_identify_controller_command(nvme::Controller& controller) {
     auto identify_result = nvme::admin::identify_controller(controller);
@@ -53,7 +72,7 @@ std::optional<nvme::ControllerState> execute_identify_controller_command(nvme::C
     std::println("NVMe Properties:");
     std::println("\tVersion ID: {}", identify_result->vid());
     std::println("\tSerial Number: {}", identify_result->serial());
-    std::println("\tModel Number: {}", identify_result->model().data());
+    std::println("\tModel Number: {}", identify_result->model());
     std::println("\tMaximum Data Transfer Size: {}", identify_result->mdts());
     std::println("\tController ID: {}", identify_result->cntlid());
     std::println("\tSubmission Queue Entry Size: {}", identify_result->sqes());
@@ -155,7 +174,7 @@ int main() {
 
         execute_identify_namespace_commands(controller, *state);
         const auto page_size = controller.configuration().nvme_page_size;
-        const auto bytes = nvme::transfer_bytes(*state, demo_nsid, demo_blocks, page_size);
+        const auto bytes = nvme::transfer_bytes(*state, demo_nsid, demo_slba, demo_blocks, page_size);
         if (!bytes) {
             std::println("[ERROR]: {}", bytes.error().reason);
             return EXIT_FAILURE;
@@ -187,13 +206,14 @@ int main() {
 
         // NVMe encodes the number of logical blocks as a zero-based value.
         constexpr std::uint16_t nlb = demo_blocks - 1;
+        std::vector<std::byte> expected(*bytes);
+        std::memcpy(expected.data(), message.data(), message.size());
         {
             auto write_buf = dma_heap.alloc(*bytes, page_size);
-            std::memset(write_buf.uva(), 0, *bytes);
-            std::memcpy(write_buf.uva(), message.data(), message.size());
+            std::memcpy(write_buf.uva(), expected.data(), expected.size());
 
             auto written = controller.execute(
-                *io_qid, nvme::io::commands::Write{demo_nsid, 0, nlb}, std::move(write_buf)
+                *io_qid, nvme::io::commands::Write{demo_nsid, demo_slba, nlb}, std::move(write_buf)
             );
             if (!written) {
                 std::println("[ERROR]: {}", written.error().reason);
@@ -203,14 +223,21 @@ int main() {
         }
 
         {
+            auto read_buf = dma_heap.alloc(*bytes, page_size);
+            // Untouched bytes must differ from the zero padding in the expected payload.
+            std::memset(read_buf.uva(), 0xff, *bytes);
             auto read = controller.execute(
-                *io_qid, nvme::io::commands::Read{demo_nsid, 0, nlb}, dma_heap.alloc(*bytes, page_size)
+                *io_qid, nvme::io::commands::Read{demo_nsid, demo_slba, nlb}, std::move(read_buf)
             );
             if (!read) {
                 std::println("[ERROR]: {}", read.error().reason);
                 return EXIT_FAILURE;
             }
-            utils::hexdump(std::span<const std::byte>{read->uva(), *bytes});
+            const std::span<const std::byte> actual{read->uva(), *bytes};
+            if (!verify_read_back(expected, actual)) {
+                return EXIT_FAILURE;
+            }
+            utils::hexdump(actual);
         }
     } catch (const std::exception& e) {
         std::println("[FATAL]: {}", e.what());
